@@ -21,6 +21,8 @@ import ProgressForm from "@/components/ai/ProgressForm";
 import ActionForm from "@/components/ai/ActionForm";
 import { attachmentSchema, type Attachment } from "@/lib/validators";
 import { inferRatioTenths } from "@/lib/ai-point-allocation";
+import { latestProjectNote, productNoteFilter, progressLogAction } from "@/lib/ai-project-portfolio";
+import { shanghaiDate } from "@/lib/report-week";
 
 export const dynamic = "force-dynamic";
 
@@ -77,19 +79,25 @@ export default async function AiRequestDetailPage({ params }: { params: Promise<
     where: { id },
     include: {
       activityPost: true,
-      project: true,
+      project: { include: { progress: { where: productNoteFilter, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1,
+        select: { content: true, createdAt: true } } } },
       applications: { orderBy: { createdAt: "asc" } },
       teamMembers: { include: { allocation: true }, orderBy: [{ isLead: "desc" }, { createdAt: "asc" }, { id: "asc" }] },
-      logs: { orderBy: { createdAt: "desc" } },
+      logs: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
     },
   });
   if (!request) notFound();
 
-  const status = requestStatusMeta[request.status as AiRequestStatus] ?? requestStatusMeta.pending_review;
+  const status = requestStatusMeta[request.status as AiRequestStatus] ?? {
+    label: "状态待核对", description: "当前项目的流程节点待核对。", tone: "border-slate-300 bg-slate-100 text-slate-700",
+  };
   const currentIndex = requestStatuses.indexOf(request.status as AiRequestStatus);
   const selectedApplications = request.applications.filter((application) => application.status === "selected");
   const leads = request.teamMembers.filter((member) => member.isLead);
   const projectLead = leads[0];
+  const note = latestProjectNote(request.logs.find((log) => log.action === progressLogAction && log.detail), request.project?.progress[0]);
+  const lastEvent = request.logs[0];
+  const updateDate = note?.at ?? (lastEvent?.createdAt ?? request.createdAt).toISOString();
   const attachments = parseAttachments(request.attachments);
   const currentAllocationRatios = inferRatioTenths(
     request.finalPointPool ?? 0,
@@ -105,17 +113,29 @@ export default async function AiRequestDetailPage({ params }: { params: Promise<
   return (
     <div className="min-h-full bg-[#f7f9fc] text-[#111827]">
       <header className="border-b border-[#244b91] bg-[#032a72] text-white">
-        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14">
-          <Link href="/ai-requests" className="mb-6 inline-flex items-center gap-1.5 text-sm font-bold text-white/65 hover:text-white"><ArrowLeft className="h-4 w-4" />返回需求与招募</Link>
-          <div className="flex flex-wrap items-end justify-between gap-6">
-            <div><span className={`inline-flex border px-2.5 py-1 text-[10px] font-black ${status.tone}`}>{status.label}</span><h1 className="mt-4 max-w-4xl text-3xl font-black tracking-[-0.035em] sm:text-5xl">{request.title}</h1><p className="mt-4 max-w-3xl text-sm leading-7 text-white/70">{status.description}</p></div>
-            <div className="grid min-w-[280px] grid-cols-2 border border-white/20 text-sm"><div className="border-r border-white/20 p-4"><p className="text-xs text-white/50">项目等级</p><strong className="mt-1 block text-xl">{request.projectLevel ? `${request.projectLevel} 级` : "待评审"}</strong></div><div className="p-4"><p className="text-xs text-white/50">基础积分总包</p><strong className="mt-1 block text-xl">{request.basePointPool?.toLocaleString("zh-CN") ?? "待评审"}</strong></div></div>
+        <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 md:py-14">
+          <Link href="/ai-requests" className="mb-3 inline-flex items-center gap-1.5 text-sm font-bold text-white/80 hover:text-white md:mb-6"><ArrowLeft className="h-4 w-4" />返回需求与招募</Link>
+          <div className="flex flex-wrap items-end justify-between gap-3 md:gap-6">
+            <div className="min-w-0"><span className={`inline-flex border px-2.5 py-1 text-xs font-bold ${status.tone}`}>{status.label}</span><h1 className="mt-2 max-w-4xl text-2xl font-black wrap-anywhere md:mt-4 md:text-5xl">{request.title}</h1><p className="mt-4 hidden max-w-3xl text-sm leading-7 text-white/70 md:block">{status.description}</p></div>
+            <div className="grid w-full grid-cols-2 border border-white/20 text-sm md:w-auto md:min-w-[280px]"><div className="border-r border-white/20 p-2 md:p-4"><p className="text-xs text-white/75">项目等级</p><strong className="mt-1 block md:text-xl">{request.projectLevel ? `${request.projectLevel} 级` : "待评审"}</strong></div><div className="p-2 md:p-4"><p className="text-xs text-white/75">基础积分总包</p><strong className="mt-1 block md:text-xl">{request.basePointPool?.toLocaleString("zh-CN") ?? "待评审"}</strong></div></div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-12">
-        <section className="mb-8 overflow-x-auto border border-[#d8e0ee] bg-white p-4" aria-label="项目流程进度">
+      <main className="mx-auto max-w-7xl px-4 py-4 sm:px-6 md:py-12">
+        <section className="mb-4 rounded-lg border border-[#d8e0ee] bg-white p-4 lg:hidden" aria-label="项目进展与流程">
+          <div className="flex items-baseline justify-between gap-3"><h2 className="font-bold">{note ? "最近进展" : "流程动态"}</h2>
+            <time className="text-sm text-slate-600" dateTime={updateDate}>{shanghaiDate(updateDate)}</time></div>
+          <p className="mt-2 text-base leading-6 whitespace-pre-wrap wrap-anywhere">{note?.text ?? lastEvent?.action ?? "需求已提交"}</p>
+          <details className="mt-3 border-t border-slate-200">
+            <summary className="cursor-pointer pt-3 text-sm font-bold text-[#194c94]">查看全部流程{currentIndex >= 0 && ` · 第 ${currentIndex + 1} / ${requestStatuses.length} 个节点`}</summary>
+            <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-slate-600">{requestStatuses.map((stage) =>
+              <li key={stage} aria-current={request.status === stage ? "step" : undefined} className="aria-[current=step]:font-bold aria-[current=step]:text-[#194c94]">
+                {requestStatusMeta[stage].label}{request.status === stage && "（当前）"}
+              </li>)}</ol>
+          </details>
+        </section>
+        <section className="mb-8 hidden overflow-x-auto border border-[#d8e0ee] bg-white p-4 lg:block" aria-label="项目流程进度">
           <ol className="flex min-w-[980px] items-start">
             {requestStatuses.map((stage, index) => {
               const meta = requestStatusMeta[stage];
@@ -125,7 +145,7 @@ export default async function AiRequestDetailPage({ params }: { params: Promise<
           </ol>
         </section>
 
-        <div className="grid gap-6 lg:grid-cols-[1.65fr_0.75fr]">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[1.65fr_0.75fr]">
           <div className="space-y-6">
             <section className={panelClass}>
               <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="font-mono text-[10px] tracking-[0.18em] text-[#032a72]">REQUIREMENT BRIEF</p><h2 className="mt-2 text-2xl font-black">需求说明</h2></div>{request.activityPost && <Link href={`/activities/${request.activityPost.slug}`} className="inline-flex items-center gap-1.5 text-sm font-bold text-[#032a72]">查看社区招募活动<ExternalLink className="h-4 w-4 text-[#4870ff]" /></Link>}</div>

@@ -27,7 +27,7 @@ test("portfolio and weekly exports use one canonical row per project and only ev
   const { prisma } = await import("./prisma");
   try {
     execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push", "--skip-generate"], { env: process.env, stdio: "pipe" });
-    const { filterPortfolio, loadPortfolio } = await import("./ai-project-portfolio");
+    const { filterPortfolio, loadPortfolio, productProfileUpdate, progressLogAction } = await import("./ai-project-portfolio");
     const { loadWeeklyReport, reportCsv, reportMarkdown } = await import("./project-weekly-report");
     const now = new Date("2025-01-15T02:00:00Z");
     const registered = new Date("2025-01-07T01:00:00Z");
@@ -42,6 +42,7 @@ test("portfolio and weekly exports use one canonical row per project and only ev
     assert.equal(intake.find((row) => row.id === requestKey)?.basePoints, null);
     assert.equal(filterPortfolio(intake, { flag:"overdue" }).length, 1);
     assert.equal(filterPortfolio(intake, { phase:"other" })[0].id, "product:" + independent.id);
+    assert.ok(intake.every((row) => row.progressNote === null));
     const product = await prisma.aiProject.create({ data: { name: "=样例|项目", owner: "旧负责人", requestId:req.id, createdAt: registered, updatedAt: registered } });
     await prisma.aiDemandRequest.update({ where:{ id:req.id }, data: { status:"warranty", basePointPool:1000, finalPointPool:1200, projectLevel:2 } });
     const lead = await prisma.aiProjectTeamMember.create({ data: { requestId:req.id, name:"负责人甲", email:"owner@example.invalid", department:"测试组", role:"负责人", isLead:true } });
@@ -71,6 +72,7 @@ test("portfolio and weekly exports use one canonical row per project and only ev
     assert.equal(row.flags.includes("overdue"), false);
     assert.deepEqual(row.week.events.map((e)=>e.text), ["联调通过", "周内变更"]);
     assert.equal(row.latestProgress, "下周变更");
+    assert.deepEqual(row.progressNote, { text: "联调通过", at: registered.toISOString() });
     for (const owner of row.owners) {
       assert.deepEqual(filterPortfolio(report.projects, { owner, q: "测试组" }).map((project) => project.id), [requestKey]);
     }
@@ -83,6 +85,25 @@ test("portfolio and weekly exports use one canonical row per project and only ev
     assert.ok(reportMarkdown(report).includes("=样例\\|项目"));
     assert.ok(csv.includes(row.owner) && reportMarkdown(report).includes(row.owner));
     assert.ok(!JSON.stringify(report).includes("@example.invalid"));
+    const newNote = new Date("2025-01-14T02:00:00Z");
+    await prisma.aiWorkflowLog.createMany({ data: [
+      { requestId: req.id, action: progressLogAction, actor: "测试", detail: "第一版已提交", createdAt: registered },
+      { requestId: req.id, action: progressLogAction, actor: "测试", detail: "第二版通过试用", createdAt: newNote },
+      { requestId: req.id, action: "调整协助人", actor: "测试", createdAt: now },
+    ] });
+    await prisma.aiProjectProgress.createMany({ data: [
+      { projectId: independent.id, content: "独立项目开始试用", createdAt: newNote },
+      { projectId: independent.id, content: productProfileUpdate, createdAt: now },
+    ] });
+    const board = await loadPortfolio(now);
+    const linkedRow = board.find((item) => item.id === requestKey)!;
+    assert.equal(linkedRow.latestProgress, "调整协助人");
+    assert.deepEqual(linkedRow.progressNote, { text: "第二版通过试用", at: newNote.toISOString() });
+    assert.deepEqual(board.find((item) => item.productId === independent.id)?.progressNote,
+      { text: "独立项目开始试用", at: newNote.toISOString() });
+    await prisma.aiProjectProgress.create({ data: { projectId: product.id, content: "产品验收完成", createdAt: now } });
+    assert.deepEqual((await loadPortfolio(now)).find((item) => item.id === requestKey)?.progressNote,
+      { text: "产品验收完成", at: now.toISOString() });
     const { settleWarrantyPoints } = await import("./ai-project-settlement");
     await prisma.aiPointMember.create({ data:{ name:lead.name, email:lead.email, historicalPoints:840, availablePoints:840 } });
     await Promise.all([settleWarrantyPoints(req.id, "测试"), settleWarrantyPoints(req.id, "测试")]);
