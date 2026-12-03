@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { progressLogAction } from "@/lib/ai-project-portfolio";
+import { productProfileUpdate, progressLogAction } from "@/lib/ai-project-portfolio";
 import type { FormResult } from "@/components/ai/ActionForm";
 
 const productSchema = z.object({
@@ -28,7 +28,7 @@ export async function saveProduct(id: string, _previous: FormResult, form: FormD
     if (Object.entries(data).every(([k,v]) => v === undefined || v === product[k as keyof typeof product])) return { success: "产品资料已是最新。" };
     const changed = await tx.aiProject.updateMany({ where: { id, updatedAt: product.updatedAt }, data });
     if (!changed.count) return { error: "产品资料已更新，请刷新后再保存。" };
-    await tx.aiProjectProgress.create({ data: { projectId: id, content: "更新产品资料" } });
+    await tx.aiProjectProgress.create({ data: { projectId: id, content: productProfileUpdate } });
     return { success: "产品资料已保存。" };
   });
   revalidatePath("/ai-projects");

@@ -37,6 +37,20 @@ for (const [code, { workflowStatus }] of Object.entries(productStages)) {
 }
 
 const latestFirst = [{ createdAt: "desc" }, { id: "desc" }] as const;
+export const progressLogAction = "项目进展更新";
+export const productProfileUpdate = "更新产品资料";
+export const productNoteFilter = { content: { notIn: ["", productProfileUpdate] } };
+
+export function latestProjectNote(
+  requestNote?: { detail: string; createdAt: Date },
+  productNote?: { content: string; createdAt: Date },
+) {
+  if (requestNote && (!productNote || requestNote.createdAt >= productNote.createdAt)) {
+    return { text: requestNote.detail, at: requestNote.createdAt.toISOString() };
+  }
+  return productNote ? { text: productNote.content, at: productNote.createdAt.toISOString() } : null;
+}
+
 const projectSelect = {
   id: true, name: true, subtitle: true, owner: true, status: true, businessImpact: true,
   releasePlan: true, createdAt: true, updatedAt: true,
@@ -57,8 +71,6 @@ const requestSelect = {
 type Demand = Prisma.AiDemandRequestGetPayload<{ select: typeof requestSelect }>;
 type Product = Prisma.AiProjectGetPayload<{ select: typeof projectSelect }>;
 
-export const progressLogAction = "项目进展更新";
-
 function describeStage(request: Demand | null, product: Product | null) {
   if (request) {
     const stage = requestStatuses.find((key) => key === request.status);
@@ -76,16 +88,15 @@ function describeStage(request: Demand | null, product: Product | null) {
   return { phase: "other" as const, code: request?.status ?? product?.status ?? "", label: "状态待核对", next: "核对项目记录", workflowPercent: null };
 }
 
-function portfolioRow(request: Demand | null, product: Product | null, now: Date) {
+function portfolioRow(request: Demand | null, product: Product | null, now: Date, progressNote: ReturnType<typeof latestProjectNote>) {
   const record = request ?? product!;
   const stage = describeStage(request, product);
   const log = request?.logs[0];
   const progress = product?.progress[0];
-  const activity = [
-    { text: request ? "需求已提交" : "产品已登记", at: record.createdAt },
-    ...(log ? [{ text: log.action === progressLogAction ? log.detail || log.action : log.action, at: log.createdAt }] : []),
-    ...(progress ? [{ text: progress.content, at: progress.createdAt }] : []),
-  ].reduce((latest, item) => item.at >= latest.at ? item : latest);
+  const workflowEvent = log && { text: log.action === progressLogAction ? log.detail || log.action : log.action, at: log.createdAt };
+  const activity = progress && (!workflowEvent || progress.createdAt >= workflowEvent.at)
+    ? { text: progress.content, at: progress.createdAt }
+    : workflowEvent ?? { text: request ? "需求已提交" : "产品已登记", at: record.createdAt };
   const registeredAt = product && product.createdAt < record.createdAt ? product.createdAt : record.createdAt;
   const updatedAt = new Date(Math.max(activity.at.getTime(), record.updatedAt.getTime(), product?.updatedAt.getTime() ?? 0));
   const owners = projectOwnerNames(request?.teamMembers, product?.owner);
@@ -101,7 +112,7 @@ function portfolioRow(request: Demand | null, product: Product | null, now: Date
     id: request ? `request:${request.id}` : `product:${product!.id}`,
     title: product?.name.trim() || request?.title || "未命名产品", requestTitle: request?.title ?? null,
     href: request ? `/ai-requests/${request.id}` : `/ai-projects/products/${product!.id}`,
-    productId: product?.id ?? null, businessImpact: product?.businessImpact.trim() || request?.businessValue || "",
+    requestId: request?.id ?? null, productId: product?.id ?? null, businessImpact: product?.businessImpact.trim() || request?.businessValue || "",
     stage, flags, owner, owners, level: request?.projectLevel ?? null,
     basePoints: request?.basePointPool ?? null, finalPoints: request?.finalPointPool ?? null,
     issuedPoints: request?.allocations.reduce((sum, item) => sum + item.issuedPoints, 0) ?? null,
@@ -109,7 +120,7 @@ function portfolioRow(request: Demand | null, product: Product | null, now: Date
     assistant: request?.committeeAssistant || null, applicants: request?._count.applications ?? null,
     teamSize: request?._count.teamMembers ?? null, targetDate, releasePlan: product?.releasePlan || null,
     createdAt: registeredAt.toISOString(), updatedAt: updatedAt.toISOString(),
-    latestProgress: activity.text, latestProgressAt: activity.at.toISOString(),
+    latestProgress: activity.text, latestProgressAt: activity.at.toISOString(), progressNote,
     nextAction: task ? { task: task.task, owner: task.owner, dueDate: shanghaiDate(task.dueDate) } : null,
   };
 }
@@ -123,8 +134,22 @@ export function portfolioStagePosition(stage: PortfolioRow["stage"]) {
 export async function readPortfolio(tx: Prisma.TransactionClient, now: Date) {
   const requests = await tx.aiDemandRequest.findMany({ select: requestSelect });
   const standalone = await tx.aiProject.findMany({ where: { requestId: null }, select: projectSelect });
-  return [...requests.map((request) => portfolioRow(request, request.project, now)),
-    ...standalone.map((product) => portfolioRow(null, product, now))];
+  // An administrative action can be newer than the last update written by the project team.
+  const requestNotes = await tx.aiWorkflowLog.findMany({
+    where: { action: progressLogAction, detail: { not: "" } }, orderBy: [...latestFirst], distinct: ["requestId"],
+    select: { requestId: true, detail: true, createdAt: true },
+  });
+  const productNotes = await tx.aiProjectProgress.findMany({
+    where: productNoteFilter, orderBy: [...latestFirst], distinct: ["projectId"],
+    select: { projectId: true, content: true, createdAt: true },
+  });
+  const byRequest = new Map(requestNotes.map((note) => [note.requestId, note]));
+  const byProduct = new Map(productNotes.map((note) => [note.projectId, note]));
+  return [
+    ...requests.map((request) => portfolioRow(request, request.project, now,
+      latestProjectNote(byRequest.get(request.id), request.project ? byProduct.get(request.project.id) : undefined))),
+    ...standalone.map((product) => portfolioRow(null, product, now, latestProjectNote(undefined, byProduct.get(product.id)))),
+  ];
 }
 
 export function loadPortfolio(now = new Date()) {
