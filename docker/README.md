@@ -31,6 +31,22 @@ docker compose exec -T -e COMPANY_ADMIN_EMAIL -e COMPANY_ADMIN_NAME -e COMPANY_A
 
 已有部署可用 `docker-compose.public.yml` 复用原数据和附件卷。设置 `WEBCLAW_DATA_VOLUME`、`WEBCLAW_UPLOAD_VOLUME` 为原卷名，执行 `docker compose -f docker-compose.yml -f docker-compose.public.yml up -d`。此配置在本机的 3100 和 3610 端口提供同一个应用，隧道可转发至 3100。
 
+### 公网个人访问与员工局域网访问
+
+在部署的私有 `.env` 中将 `COMPOSE_FILE` 设置为 `docker-compose.yml:docker-compose.public.yml:docker-compose.lan.yml`。设置 `WEBCLAW_PUBLIC_OWNER_EMAIL` 为获批的个人企业邮箱、`WEBCLAW_LAN_IP` 为服务器的局域网 IPv4 地址，使用 `openssl rand -hex 32` 生成独立的 `WEBCLAW_LAN_JWT_SECRET`。保留 `WEBCLAW_BIND_ADDRESS=127.0.0.1`，公网隧道继续指向回环端口 3100。
+
+执行 `docker compose up -d --build --wait` 后，公网入口只允许指定账号登录。员工在 `https://<局域网IP>/register` 申请账号，获批后在同一内网入口登录。管理员从公网审批或重置账号时生成的员工链接也指向局域网。两个应用共享数据库及附件卷，分别签发登录会话。
+
+局域网入口使用 HTTPS。首次部署后在服务器上执行以下命令导出内部根证书，通过企业内部渠道交给 IT 或员工设备安装到受信任的根证书中。证书机构保存在 Docker 的 `lan-certificates` 数据卷中，应用镜像更新后可继续使用。
+
+```sh
+mkdir -p tmp/medbot-lan
+docker compose cp lan-https:/data/caddy/pki/authorities/local/root.crt tmp/medbot-lan/Medbot-LAN-Root.crt
+openssl x509 -in tmp/medbot-lan/Medbot-LAN-Root.crt -noout -fingerprint -sha256
+```
+
+默认内网端口为 80 和 443，HTTP 会跳转到 HTTPS。端口已占用时通过 `WEBCLAW_LAN_HTTP_PORT` 和 `WEBCLAW_LAN_HTTPS_PORT` 调整。服务器内网 IP 变更后更新 `WEBCLAW_LAN_IP` 并用 `docker compose up -d --wait` 应用配置。
+
 ## 项目总览与管理周报
 
 `/ai-projects` 展示从需求评审到质保结题的完整清单，也涵盖早期单独录入的产品。已关联的需求与产品共用一行。基础积分来自立项评审，核定积分来自结题评定，已发积分按实际发放累计。项目详情支持记录进展。

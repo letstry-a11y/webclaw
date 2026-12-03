@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, userFromSession } from "@/lib/auth";
 import { hasLocalReportToken, isDirectLocalRequest } from "@/lib/management-report-access";
+import { isCompanySite } from "@/lib/site-access";
 
-const accountPages = new Set(["/login", "/register", "/forgot-password"]);
+const accountPages = new Set(["/login", "/forgot-password"]);
 const accountPosts = new Set(["/api/auth/register", "/api/auth/login", "/api/auth/logout"]);
 const privateHeaders = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow, noarchive" };
 function allow() {
@@ -17,6 +18,11 @@ export async function proxy(request: NextRequest) {
   const origin = request.headers.get("origin");
   if (!read && origin && !["https://" + request.headers.get("host"), "http://" + request.headers.get("host")].includes(origin)) {
     return NextResponse.json({ error: "请求来源无效" }, { status: 403, headers: privateHeaders });
+  }
+  if (read && pathname === "/register") {
+    return isCompanySite() ? allow() : new NextResponse("请在公司局域网内申请账号。", {
+      status: 403, headers: { ...privateHeaders, "Content-Type": "text/plain; charset=utf-8" },
+    });
   }
   if (read && (accountPages.has(pathname) || pathname === "/brand/medbot-logo-white.png" || pathname === "/favicon.ico")) return allow();
   if (request.method === "POST" && accountPosts.has(pathname)) return allow();

@@ -28,6 +28,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     activationHash: activation.hash, sessionVersion: { increment: 1 }, lockedUntil: null, failedLoginAttempts: 0 } });
   if (!result.count) return stale();
   const link = "/login#activation=" + activation.token;
+  const employeeOrigin = process.env.MEDBOT_EMPLOYEE_BASE_URL || process.env.PUBLIC_BASE_URL;
   return NextResponse.json({ message: action === "reset" ? "密码已重置，旧会话和旧激活链接已失效。" : "账号已批准。",
-    activationLink: process.env.PUBLIC_BASE_URL ? new URL(link, process.env.PUBLIC_BASE_URL).href : link }, { headers: { "Cache-Control": "private, no-store" } });
+    activationLink: employeeOrigin ? new URL(link, employeeOrigin).href : link }, { headers: { "Cache-Control": "private, no-store" } });
 }
