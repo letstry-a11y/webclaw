@@ -12,7 +12,7 @@ function readActivation() {
   return new URLSearchParams(window.location.hash.slice(1)).get("activation");
 }
 
-export default function LoginForm() {
+export default function LoginForm({ showInitialPasswordHelp }: { showInitialPasswordHelp: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const activation = useSyncExternalStore(subscribeToFragment, readActivation, () => null);
@@ -32,9 +32,9 @@ export default function LoginForm() {
   return <AccountForm action="/api/auth/login" onSubmit={submit} className="space-y-4">
     <label className="block text-sm font-bold">企业邮箱或管理员账号<input name="email" className={authInputClass} autoComplete="username" required maxLength={120}/></label>
     <label className="block text-sm font-bold">密码<input name="password" className={authInputClass} type="password" autoComplete="current-password" required maxLength={128}/></label>
-    <p role="status" className="text-sm text-slate-600">{activation
+    {(activation || showInitialPasswordHelp) && <p role="status" className="text-sm text-slate-600">{activation
       ? "已读取个人激活链接。请输入账号和初始密码。"
-      : "首次使用初始密码，请打开个人激活链接。已设置个人密码的用户可直接登录。"}</p>
+      : "首次使用初始密码，请打开个人激活链接。已设置个人密码的用户可直接登录。"}</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <button type="submit" className={authButtonClass} disabled={busy}>{busy ? "登录中…" : "登录"}</button>
     <a href="/forgot-password" className="block text-sm text-[#032a72]">忘记密码</a>

@@ -1,7 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { prisma } from "./prisma";
-import { isAllowedCompanyEmail } from "../../scripts/company-credentials.mjs";
+import { canAccessSite } from "./site-access";
 export { hashPassword, verifyPassword, isAllowedCompanyEmail, normalizeCompanyEmail } from "../../scripts/company-credentials.mjs";
 
 export const SESSION_COOKIE = "medbot_session";
@@ -31,7 +31,7 @@ export async function userFromSession(token?: string): Promise<AuthUser | null> 
   if (!payload?.sub || payload.type !== "user") return null;
   const user = await prisma.user.findUnique({ where: { id: payload.sub },
     select: { id: true, name: true, email: true, department: true, role: true, sessionVersion: true, status: true } });
-  if (!user || user.status !== "approved" || user.sessionVersion !== payload.version || !isAllowedCompanyEmail(user.email)) return null;
+  if (!user || user.status !== "approved" || user.sessionVersion !== payload.version || !canAccessSite(user.email)) return null;
   return user;
 }
 

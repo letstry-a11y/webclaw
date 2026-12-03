@@ -11,7 +11,7 @@ export default function AuthShell({ title, description, children, footer }: {
           <h1 className="text-2xl font-black text-[#111827]">{title}</h1>
           <p className="mt-2 text-sm leading-6 text-[#667085]">{description}</p>
           {children && <div className="mt-7">{children}</div>}
-          <div className="mt-6 border-t border-[#e5eaf2] pt-5 text-center text-sm text-[#667085]">{footer}</div>
+          {footer && <div className="mt-6 border-t border-[#e5eaf2] pt-5 text-center text-sm text-[#667085]">{footer}</div>}
         </section>
       </div>
     </div>

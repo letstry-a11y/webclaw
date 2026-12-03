@@ -1,0 +1,28 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	default_sni {$MEDBOT_LAN_IP}
+	pki {
+		ca local {
+			name "Medbot LAN CA"
+			root_cn "Medbot LAN Root CA"
+			intermediate_cn "Medbot LAN Intermediate CA"
+		}
+	}
+}
+
+http://{$MEDBOT_LAN_IP} {
+	@navigation method GET HEAD
+	redir @navigation {$MEDBOT_LAN_ORIGIN}{uri} 308
+	respond 403
+}
+
+https://{$MEDBOT_LAN_IP} {
+	tls internal
+	reverse_proxy webclaw-lan:3000 {
+		header_up -CF-Connecting-IP
+		header_up -CF-Ray
+		header_up -X-Real-IP
+	}
+}

@@ -1,0 +1,59 @@
+x-employee-origin: &employee-origin "https://${WEBCLAW_LAN_IP:?Set the server private IPv4 address}:${WEBCLAW_LAN_HTTPS_PORT:-443}"
+
+services:
+  webclaw:
+    environment:
+      MEDBOT_ACCESS_MODE: owner
+      MEDBOT_PUBLIC_OWNER_EMAIL: "${WEBCLAW_PUBLIC_OWNER_EMAIL:?Set the approved public account}"
+      MEDBOT_EMPLOYEE_BASE_URL: *employee-origin
+
+  webclaw-lan:
+    image: ${WEBCLAW_IMAGE:-webclaw:latest}
+    restart: unless-stopped
+    depends_on:
+      webclaw:
+        condition: service_healthy
+    # The primary application synchronizes the shared database before this process starts.
+    entrypoint: ["/usr/bin/tini", "--"]
+    command: ["node", "server.js"]
+    environment:
+      DATABASE_URL: "file:/app/data/dev.db"
+      INITIAL_USER_PASSWORD: "${INITIAL_USER_PASSWORD:?INITIAL_USER_PASSWORD must be set}"
+      COMPANY_EMAIL_DOMAINS: "${COMPANY_EMAIL_DOMAINS:-microport.com}"
+      MEDBOT_ACCESS_MODE: company
+      PUBLIC_BASE_URL: *employee-origin
+      JWT_SECRET: "${WEBCLAW_LAN_JWT_SECRET:?Set a separate LAN session key}"
+      TZ: Asia/Shanghai
+    volumes:
+      - webclaw-data:/app/data
+      - webclaw-uploads:/app/public/uploads
+    networks: [lan]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  lan-https:
+    image: caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    restart: unless-stopped
+    depends_on:
+      webclaw-lan:
+        condition: service_healthy
+    environment:
+      MEDBOT_LAN_IP: "${WEBCLAW_LAN_IP:?Set the server private IPv4 address}"
+      MEDBOT_LAN_ORIGIN: *employee-origin
+    ports:
+      - "${WEBCLAW_LAN_IP:?}:${WEBCLAW_LAN_HTTP_PORT:-80}:80"
+      - "${WEBCLAW_LAN_IP:?}:${WEBCLAW_LAN_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./docker/Caddyfile.lan:/etc/caddy/Caddyfile:ro
+      - lan-certificates:/data
+    networks: [lan]
+
+networks:
+  lan:
+
+volumes:
+  lan-certificates:
